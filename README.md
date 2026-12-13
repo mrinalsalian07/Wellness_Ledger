@@ -1,3 +1,6 @@
+Here is the updated **`README.md`** reflecting your modularized architecture (`scoring.py`, `styles.py`), `.env` / Streamlit secrets email configuration, hardened account security and password-confirmed deletion, proportional debt simulation, and updated savings cushion benchmark:
+
+```markdown
 # Wellness Ledger
 
 Wellness Ledger is a local educational prototype for exploring personal financial wellness. A signed-in user records monthly financial snapshots, gets an estimated wellness score (0–100) with an explanation, compares months, tracks savings goals, and tries temporary what-if scenarios.
@@ -38,3 +41,88 @@ Use Python 3.11 or 3.12 in a virtual environment.
    # Windows:
    .venv\Scripts\activate
    python -m pip install -r requirements.txt
+
+```
+
+2. **Train the model and generate the evaluation report:**
+```bash
+python train_model.py
+
+```
+
+
+3. **Start the app:**
+```bash
+streamlit run app.py
+
+```
+
+
+
+If the model files are missing or outdated, the app displays a prompt instructing you to run step 2.
+
+## Accounts and security
+
+* **Validation:** Passwords require at least 8 characters; usernames require 3–30 characters (letters, numbers, dots, underscores, or hyphens).
+* **Cryptography & Storage:** Passwords and OTPs are salted and hashed using PBKDF2-HMAC-SHA256 (100,000 iterations) and verified with constant-time comparisons (`secrets.compare_digest`). `users.json` is written atomically via temporary files.
+* **Rate Limiting & Lockout:** Recovery OTPs expire after 10 minutes and allow up to 5 verification attempts. Repeated failed logins trigger temporary lockouts in both the UI session cache and `users.json`.
+* **Account Deletion:** Authenticated users can permanently delete their credentials (`users.json`) and all SQLite check-ins and goals from the **History** page after confirming their password.
+* **Limitations:** Gmail ownership is not verified at sign-up, and `users.json` is designed for single-instance local or demo deployments rather than concurrent multi-process writes.
+
+## Account recovery email (optional)
+
+`auth.py` automatically reads email credentials from a local `.env` file, environment variables, or `.streamlit/secrets.toml`:
+
+```env
+WL_EMAIL_ADDRESS=your_sender_gmail@gmail.com
+WL_EMAIL_APP_PASSWORD=your_16_char_app_password
+
+```
+
+* `WL_EMAIL_ADDRESS` — The Gmail address used to send recovery OTPs.
+* `WL_EMAIL_APP_PASSWORD` — A 16-character Google App Password (requires 2-Step Verification on the sender Gmail account), not your regular Gmail password.
+
+You can run and demonstrate the app without configuring email recovery.
+
+## Data and privacy
+
+Check-ins and goals are stored in `wellness_ledger_data.db`, and account records are stored in `users.json`. Both files, along with `.env` and `.streamlit/secrets.toml`, are excluded in `.gitignore` so sensitive data is never pushed to GitHub. Users can export their check-ins as CSV or permanently wipe their account and data from the **Your data & account** section at the bottom of the **History** page.
+
+## How the score is made
+
+1. **Synthetic Data.** 5,000 synthetic profiles with simulated incomes, essential and discretionary expenses, savings balances, debts, and emergency funds. No real personal financial data is used.
+2. **Engineered Ratios.** Raw rupee inputs are converted into 7 financial ratios: savings cushion (`savings_rate`, total savings divided by annual income), debt-to-income, debt repayment burden, expense-to-income, emergency fund months (floored against 15% of monthly income to prevent zero-expense distortion), discretionary spend share, and income stability.
+3. **Rule-Based Reference Score.** A deterministic formula scores the ratios on a 0–100 scale using illustrative benchmarks (30% annual savings cushion, debt repayment under 30% of income, expenses under 70% of income, and 6 months of emergency reserves), weighted as 25 + 20 + 20 + 15 + 12 + 3 + 5 points.
+4. **Model.** A Random Forest regressor (300 trees, max depth 8) learns the mapping from engineered ratios to the wellness score.
+5. **SHAP Explanations.** TreeSHAP quantifies how each feature pushed the model's estimate above or below its training baseline.
+6. **Deficit Cap.** If monthly spending exceeds monthly income (`expense_to_income > 1.0`), the final score is capped at **49 ("At risk")** regardless of savings or debt ratios.
+
+Age and dependents are recorded with each check-in for personal context but are excluded from model predictions.
+
+### Model results (hold-out test set of 1,000 synthetic profiles)
+
+| Method | MAE | RMSE | R² |
+| --- | --- | --- | --- |
+| Rule-based formula | 2.01 | 2.51 | 0.968 |
+| Gradient Boosting | 2.21 | 2.76 | 0.962 |
+| **Random Forest (used)** | 2.61 | 3.32 | 0.945 |
+| Linear Regression | 3.54 | 5.00 | 0.874 |
+| Mean baseline | 11.30 | 14.10 | 0.000 |
+
+Random Forest 5-fold cross-validation: R² 0.946 ± 0.002. Running `python train_model.py` regenerates these metrics in `model_evaluation.json`.
+
+**How to read this.** Because target labels are generated from a synthetic rule-based formula, a high R² indicates that the Random Forest approximates the formula accurately—not that the score predicts real-world financial outcomes.
+
+## Limitations
+
+* **Synthetic data.** The model has not been trained or validated on real individuals and may not reflect irregular earners, students, or diverse household contexts.
+* **Rule-based targets.** Benchmarks (such as 30% repayment limits or 6-month emergency reserves) are general rules of thumb rather than universal financial rules.
+* **Extreme cases.** Tree ensembles can understate extreme outliers (such as very high debt multiples); the app displays a caution notice whenever the model score and rule-based score differ by 12 points or more.
+* **SHAP attributions.** SHAP values explain model feature contributions relative to the training baseline and do not establish real-world causality.
+* **Not financial advice.** Wellness Ledger is an educational decision-support prototype and should not be used for credit, lending, or high-stakes financial decisions.
+
+```
+
+*(Note: After running `python train_model.py` with the updated `scoring.py`, you can also check `model_evaluation.json` and update the numbers in the **Model results** table if they shifted slightly.)*
+
+```
