@@ -379,6 +379,23 @@ def inject_styles(appearance: str = "Light") -> dict:
       color: {t['ink']} !important;
     }}
 
+    /* Checkboxes */
+    [data-testid="stCheckbox"] label span[role="checkbox"],
+    [data-testid="stCheckbox"] label > span:first-child {{
+      border: 1.5px solid {t['accent']} !important;
+      background-color: {t['card']} !important;
+      border-radius: 5px !important;
+    }}
+    [data-testid="stCheckbox"] label span[role="checkbox"][aria-checked="true"],
+    [data-testid="stCheckbox"] input:checked + span,
+    [data-testid="stCheckbox"] input:checked + div {{
+      background-color: {t['accent']} !important;
+      border-color: {t['accent']} !important;
+    }}
+    [data-testid="stCheckbox"] label p {{
+      color: {t['ink']} !important;
+    }}
+
     /* Goals & History */
     .ledger-goal-card {{ padding: 0.9rem 1rem !important; }}
     .ledger-progress-track {{ height: 6px !important; background: {t['soft']} !important; border-radius: 99px !important; margin: 0.4rem 0 !important; }}
@@ -392,9 +409,12 @@ def inject_styles(appearance: str = "Light") -> dict:
     .history-month {{ font-weight: 700 !important; font-size: 0.86rem !important; }}
     .score-trend-card {{ padding: 0.85rem !important; }}
 
-    /* Buttons */
-    .stButton > button, .stFormSubmitButton > button {{
+    /* Buttons (including Download Button) */
+    .stButton > button,
+    .stFormSubmitButton > button,
+    [data-testid="stDownloadButton"] > button {{
       background: {t['card']} !important;
+      background-color: {t['card']} !important;
       color: {t['ink']} !important;
       border: 1px solid {t['line']} !important;
       border-radius: 10px !important;
@@ -403,18 +423,27 @@ def inject_styles(appearance: str = "Light") -> dict:
       font-weight: 700 !important;
       width: 100% !important;
     }}
-    .stButton > button:hover, .stFormSubmitButton > button:hover {{
+    .stButton > button *,
+    .stFormSubmitButton > button *,
+    [data-testid="stDownloadButton"] > button * {{
+      color: inherit !important;
+    }}
+    .stButton > button:hover,
+    .stFormSubmitButton > button:hover,
+    [data-testid="stDownloadButton"] > button:hover {{
       border-color: {t['accent']} !important;
       color: {t['accent']} !important;
     }}
     .stButton > button[kind="primary"], .stButton > button[data-testid="baseButton-primary"],
     .stFormSubmitButton > button {{
       background: {primary_btn_bg} !important;
+      background-color: {primary_btn_bg} !important;
       color: #FFFFFF !important;
       border-color: {primary_btn_bg} !important;
     }}
     .stButton > button[kind="primary"]:hover, .stButton > button[data-testid="baseButton-primary"]:hover {{
       background: #6346A3 !important;
+      background-color: #6346A3 !important;
       color: #FFFFFF !important;
     }}
 
