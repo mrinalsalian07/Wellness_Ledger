@@ -1,4 +1,3 @@
-Here is the updated **`README.md`** reflecting your modularized architecture (`scoring.py`, `styles.py`), `.env` / Streamlit secrets email configuration, hardened account security and password-confirmed deletion, proportional debt simulation, and updated savings cushion benchmark:
 
 ```markdown
 # Wellness Ledger
@@ -123,6 +122,6 @@ Random Forest 5-fold cross-validation: R² 0.946 ± 0.002. Running `python train
 
 ```
 
-*(Note: After running `python train_model.py` with the updated `scoring.py`, you can also check `model_evaluation.json` and update the numbers in the **Model results** table if they shifted slightly.)*
+
 
 ```
