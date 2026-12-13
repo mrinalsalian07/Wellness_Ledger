@@ -1,4 +1,3 @@
-
 """
 user_data.py
 ------------
@@ -17,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 DB_PATH = Path(__file__).resolve().parent / "wellness_ledger_data.db"
 IST = ZoneInfo("Asia/Kolkata")
+MAX_AMOUNT = 1_000_000_000_000.0
 
 
 def _now():
@@ -118,13 +118,15 @@ def save_checkin(username, month, data, score, top_factor):
             value = float(data[field])
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"{field.replace('_', ' ').title()} must be a number.") from exc
-        if not math.isfinite(value) or value < 0:
-            raise ValueError("Financial amounts cannot be negative or non-finite.")
+        if not math.isfinite(value) or value < 0 or value > MAX_AMOUNT:
+            raise ValueError("Financial amounts must be between ₹0 and ₹1,00,000 crore.")
         values[field] = value
+
     if values["income"] <= 0:
         raise ValueError("Monthly income must be greater than ₹0.")
     if values["monthly_debt_repayment"] > values["income"] * 5:
         raise ValueError("Monthly debt repayments look unusually high. Please check the amount.")
+
     for field, low, high in (("income_sources", 1, 3), ("age", 18, 100), ("dependents", 0, 20)):
         try:
             value = int(data[field])
@@ -132,6 +134,7 @@ def save_checkin(username, month, data, score, top_factor):
             raise ValueError(f"{field.replace('_', ' ').title()} is invalid.") from exc
         if value < low or value > high:
             raise ValueError(f"{field.replace('_', ' ').title()} must be between {low} and {high}.")
+
     if not math.isfinite(float(score)) or not 0 <= float(score) <= 100:
         raise ValueError("The wellness score must be between 0 and 100.")
 
@@ -168,17 +171,17 @@ def save_checkin(username, month, data, score, top_factor):
                 month,
                 now,
                 now,
-                data["income"],
-                data["essential_expenses"],
-                data["discretionary_expenses"],
-                data["savings_balance"],
-                data["total_debt"],
-                data["monthly_debt_repayment"],
-                data["emergency_fund"],
-                data["income_sources"],
-                data["age"],
-                data["dependents"],
-                score,
+                values["income"],
+                values["essential_expenses"],
+                values["discretionary_expenses"],
+                values["savings_balance"],
+                values["total_debt"],
+                values["monthly_debt_repayment"],
+                values["emergency_fund"],
+                int(data["income_sources"]),
+                int(data["age"]),
+                int(data["dependents"]),
+                float(score),
                 top_factor,
             ),
         )
@@ -231,14 +234,16 @@ def create_goal(
         raise ValueError("Goal name must contain 1–50 characters.")
     if not category or len(category) > 40:
         raise ValueError("Please choose a valid goal category.")
+
     current_amount = float(current_amount)
     target_amount = float(target_amount)
     if not math.isfinite(current_amount) or current_amount < 0:
         raise ValueError("Already-saved amount cannot be negative.")
     if not math.isfinite(target_amount) or target_amount <= 0:
         raise ValueError("Target amount must be greater than ₹0.")
-    if current_amount > 1_000_000_000_000 or target_amount > 1_000_000_000_000:
+    if current_amount > MAX_AMOUNT or target_amount > MAX_AMOUNT:
         raise ValueError("Please enter an amount within the supported range.")
+
     now = _now().isoformat(timespec="seconds")
     completed = 1 if current_amount >= target_amount else 0
 
@@ -253,7 +258,7 @@ def create_goal(
             """,
             (
                 username,
-                name.strip(),
+                name,
                 category,
                 target_amount,
                 current_amount,
@@ -284,7 +289,9 @@ def get_goals(username, include_completed=True):
 
 
 def update_goal_progress(username, goal_id, current_amount):
-    current_amount = max(0.0, float(current_amount))
+    current_amount = float(current_amount)
+    if not math.isfinite(current_amount) or current_amount < 0 or current_amount > MAX_AMOUNT:
+        raise ValueError("Saved amount must be a valid non-negative number.")
 
     with _connection() as conn:
         row = conn.execute(
@@ -321,7 +328,6 @@ def delete_goal(username, goal_id):
             """,
             (goal_id, username),
         )
-
 
 
 def delete_user_data(username):

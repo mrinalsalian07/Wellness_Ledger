@@ -11,777 +11,34 @@ import joblib
 import shap
 import plotly.graph_objects as go
 import html
-import json
 import math
 import re
 from datetime import date, datetime
 from pathlib import Path
 
-from train_model import engineer_features, compute_wellness_score, FEATURE_COLUMNS
+from scoring import FEATURE_COLUMNS, engineer_features, compute_wellness_score
+from styles import inject_styles
 import auth
 import user_data
 
-
-# -----------------------------------------------------------------
-# Modern visual theme
-# -----------------------------------------------------------------
-ACTIVE_THEME = "lavender"
-
-THEMES = {
-    "sage": {
-        "ink": "#18313B",
-        "paper": "#F5F1E8",
-        "card": "#FFFDF8",
-        "line": "#DDD8CC",
-        "accent": "#B58A36",
-        "accent_soft": "#EEF0E7",
-        "good": "#4E765B",
-        "risk": "#B45B55",
-        "muted": "#6B6F69",
-    },
-    "lavender": {
-        "ink": "#333044",
-        "paper": "#FAF8FF",
-        "card": "#FFFFFF",
-        "line": "#E4DDF2",
-        "accent": "#7558B7",
-        "accent_soft": "#E9E0FF",
-        "good": "#4E7A64",
-        "risk": "#B85C64",
-        "muted": "#756F86",
-    },
-    "plum": {
-        "ink": "#2D2535",
-        "paper": "#F7F3F8",
-        "card": "#FFFFFF",
-        "line": "#E4DCE8",
-        "accent": "#8C5A83",
-        "accent_soft": "#EFE3EE",
-        "good": "#4E7A64",
-        "risk": "#B85C64",
-        "muted": "#756D78",
-    },
-    "ocean": {
-        "ink": "#18313D",
-        "paper": "#F2F7F8",
-        "card": "#FFFFFF",
-        "line": "#D7E3E7",
-        "accent": "#2F8291",
-        "accent_soft": "#DDEEF0",
-        "good": "#39745A",
-        "risk": "#B85C50",
-        "muted": "#65757C",
-    },
-    "terracotta": {
-        "ink": "#302B28",
-        "paper": "#F8F2EB",
-        "card": "#FFFDFC",
-        "line": "#E5D8CD",
-        "accent": "#B86B4B",
-        "accent_soft": "#F2E2D8",
-        "good": "#587052",
-        "risk": "#B9574D",
-        "muted": "#756D67",
-    },
-}
-
-C = THEMES[ACTIVE_THEME]
-GOOD = C["good"]
-BRASS = C["accent"]
-RISK = C["risk"]
-
-MODERN_CSS = f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=DM+Serif+Display&display=swap');
-:root {{
-  --bg:{C['paper']}; --card:{C['card']}; --ink:{C['ink']}; --muted:{C['muted']};
-  --line:{C['line']}; --accent:{C['accent']}; --soft:{C['accent_soft']};
-}}
-
-html, body, [class*="css"] {{
-  font-family:'DM Sans',sans-serif !important;
-  color:{C['ink']} !important;
-  font-size:16px !important;
-}}
-.stApp {{ background:{C['paper']} !important; }}
-#MainMenu, footer {{ visibility:hidden !important; }}
-header[data-testid="stHeader"] {{ background:transparent !important; height:0 !important; }}
-.block-container {{ max-width:1000px !important; padding:1.15rem 1.35rem 4rem !important; }}
-
-/* ---------- Brand/header ---------- */
-.ledger-topbar {{
-  display:flex; align-items:center; justify-content:space-between;
-  border-bottom:1px solid {C['line']}; padding:.15rem 0 .75rem;
-  margin-bottom:.55rem;
-}}
-.ledger-topbar .brand {{
-  font-family:'DM Serif Display',serif !important; font-size:1.7rem !important;
-  font-weight:400 !important; color:{C['ink']} !important; letter-spacing:-.025em;
-}}
-
-/* ---------- Main navigation ---------- */
-.ledger-nav-space {{ height:.1rem; }}
-.ledger-nav-space + div[data-testid="stHorizontalBlock"] {{ gap:.55rem !important; margin-bottom:.8rem !important; }}
-.ledger-nav-space + div[data-testid="stHorizontalBlock"] .stButton > button {{
-  min-height:2.45rem !important; padding:.4rem .8rem !important;
-  border:1px solid {C['line']} !important; border-radius:10px !important;
-  background:{C['card']} !important; color:{C['ink']} !important;
-  box-shadow:0 1px 4px rgba(24,49,59,.035) !important;
-  font-size:.79rem !important; font-weight:700 !important;
-}}
-.ledger-nav-space + div[data-testid="stHorizontalBlock"] .stButton > button:hover {{
-  border-color:{C['accent']} !important; color:{C['accent']} !important;
-}}
-
-/* ---------- Typography ---------- */
-.ledger-section {{
-  color:{C['ink']} !important; font-family:'DM Serif Display',serif !important;
-  font-size:1.48rem !important; margin:1.35rem 0 .65rem !important;
-  padding:0 !important; border:0 !important;
-}}
-.page-heading {{ margin:.95rem 0 1.1rem !important; }}
-.page-heading h1 {{
-  color:{C['ink']} !important; font-family:'DM Serif Display',serif !important;
-  font-size:2.15rem !important; font-weight:400 !important;
-  letter-spacing:-.025em; margin:0 !important;
-}}
-.page-heading p {{ color:{C['muted']} !important; font-size:.86rem !important; margin:.25rem 0 0 !important; }}
-.dashboard-kicker {{
-  color:{C['muted']} !important; text-transform:uppercase; letter-spacing:.09em;
-  font-size:.65rem !important; font-weight:700;
-}}
-
-/* ---------- Cards ---------- */
-.ledger-dashboard-score, .ledger-dashboard-empty, .ledger-dashboard-focus,
-.ledger-goal-card, .history-row, .empty-card, .factor-card, .score-trend-card {{
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:14px !important;
-  box-shadow:0 5px 18px rgba(24,49,59,.045) !important;
-}}
-.ledger-dashboard-score {{ padding:1.15rem 1.2rem !important; margin:.3rem 0 .75rem !important; }}
-.ledger-dashboard-focus {{ border-left:3px solid {C['accent']} !important; padding:.85rem .95rem !important; background:{C['accent_soft']} !important; }}
-.ledger-dashboard-empty {{ padding:1.25rem !important; }}
-.score-layout {{ display:flex; align-items:center; justify-content:space-between; gap:1.25rem; }}
-.score-big {{ font-family:'DM Serif Display',serif; font-size:3.55rem; line-height:.95; color:{C['ink']}; }}
-.score-band {{ color:{C['accent']}; font-weight:700; font-size:.86rem; }}
-.score-caption {{ color:{C['muted']}; font-size:.75rem; margin-top:.3rem; }}
-.ledger-score-number {{
-  display:inline-block; font-family:'DM Serif Display',serif !important;
-  color:{C['ink']} !important; font-size:3.5rem !important; line-height:1 !important;
-  margin:.2rem .45rem .75rem 0 !important;
-}}
-.ledger-score-band {{
-  display:inline-block; color:{C['accent']} !important; font-size:1rem !important;
-  font-weight:700 !important; vertical-align:baseline;
-}}
-.ledger-factor-row {{
-  display:flex; align-items:center; justify-content:space-between; gap:1rem;
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:10px !important; padding:.7rem .85rem !important; margin-top:.5rem !important;
-}}
-.ledger-factor-label {{ color:{C['ink']} !important; font-weight:700 !important; }}
-.ledger-factor-value {{ color:{C['ink']} !important; font-weight:600 !important; }}
-.ledger-factor-points {{ color:{C['muted']} !important; font-size:.78rem !important; margin-left:.35rem !important; }}
-.ledger-factor-advice {{
-  color:{C['muted']} !important; font-size:.82rem !important; line-height:1.5 !important;
-  padding:.35rem .85rem .65rem !important;
-}}
-.dot {{ display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:.4rem; }}
-.dashboard-empty-title {{ font-family:'DM Serif Display',serif; color:{C['ink']}; font-size:1.25rem; margin-top:.3rem; }}
-
-/* ---------- Metrics ---------- */
-div[data-testid="stMetric"] {{
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:12px !important; padding:.85rem .9rem !important;
-  box-shadow:none !important; min-height:72px !important;
-}}
-div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] p,
-div[data-testid="stMetricLabel"] * {{ color:{C['muted']} !important; opacity:1 !important; font-size:.7rem !important; font-weight:600 !important; }}
-div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] * {{
-  color:{C['ink']} !important; opacity:1 !important; font-size:1.5rem !important; line-height:1.15 !important;
-}}
-div[data-testid="stMetricDelta"] * {{ color:{C['muted']} !important; }}
-div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] * {{ color:{C['muted']} !important; opacity:1 !important; }}
-div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] * {{ color:{C['ink']} !important; opacity:1 !important; }}
-
-/* ---------- Inputs ---------- */
-div[data-testid="stNumberInput"], div[data-testid="stSelectbox"], div[data-testid="stTextInput"] {{ background:transparent !important; }}
-div[data-testid="stNumberInput"] label,
-div[data-testid="stSelectbox"] label,
-div[data-testid="stTextInput"] label {{
-  color:{C['ink']} !important; opacity:1 !important; font-size:.74rem !important;
-  font-weight:600 !important; margin-bottom:.2rem !important;
-}}
-div[data-testid="stNumberInput"] input,
-div[data-testid="stTextInput"] input,
-div[data-baseweb="input"] input,
-div[data-baseweb="base-input"] input {{
-  background:{C['card']} !important;
-  color:{C['ink']} !important;
-  -webkit-text-fill-color:{C['ink']} !important;
-  caret-color:{C['ink']} !important;
-  border:1px solid {C['line']} !important;
-  border-radius:9px !important;
-  min-height:2.25rem !important; height:2.25rem !important;
-  padding:.4rem .6rem !important; font-size:.84rem !important;
-  box-shadow:none !important; outline:none !important;
-  opacity:1 !important;
-}}
-div[data-testid="stNumberInput"] input:focus,
-div[data-testid="stTextInput"] input:focus {{
-  border-color:{C['accent']} !important;
-  box-shadow:0 0 0 2px {C['accent_soft']} !important;
-}}
-div[data-testid="stNumberInput"] button {{
-  background:{C['card']} !important; color:{C['ink']} !important;
-  border:0 !important; opacity:.8 !important;
-}}
-div[data-testid="stNumberInput"] button:hover {{ color:{C['accent']} !important; }}
-div[data-testid="stSelectbox"] div[data-baseweb="select"] {{
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:9px !important; min-height:2.25rem !important; box-shadow:none !important;
-}}
-div[data-testid="stSelectbox"] div[data-baseweb="select"] * {{ color:{C['ink']} !important; font-size:.84rem !important; }}
-
-/* ---------- Check-in sections ---------- */
-.checkin-group-title {{
-  display:flex; align-items:baseline; gap:.55rem;
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:11px !important; padding:.7rem .9rem !important;
-  margin:1.05rem 0 .35rem !important; color:{C['ink']} !important;
-  font-family:'DM Serif Display',serif !important; font-size:1.08rem !important;
-}}
-.checkin-group-title small {{
-  font-family:'DM Sans',sans-serif !important; color:{C['muted']} !important;
-  font-size:.68rem !important; font-weight:400 !important;
-}}
-
-/* ---------- Explanations / recommendations ---------- */
-.factor-card {{ padding:.9rem !important; min-height:100px; }}
-.factor-title {{ font-weight:700; font-size:.8rem; color:{C['ink']}; }}
-.factor-status {{ color:{C['accent']}; font-size:.68rem; font-weight:700; margin-top:.18rem; }}
-.factor-copy {{ color:{C['muted']}; font-size:.72rem; line-height:1.45; margin-top:.4rem; }}
-.ledger-live-note {{ color:{C['muted']} !important; font-size:.76rem !important; line-height:1.5 !important; margin:.45rem 0 !important; }}
-.ledger-live-note * {{ color:{C['muted']} !important; }}
-
-/* ---------- Goals & history ---------- */
-.ledger-goal-card {{ padding:.9rem 1rem !important; margin:.4rem 0 !important; }}
-.ledger-progress-track {{ height:6px !important; background:{C['accent_soft']} !important; border-radius:99px !important; margin:.4rem 0 !important; }}
-.ledger-progress-fill {{ background:{C['accent']} !important; border-radius:99px !important; }}
-.goal-name {{ font-size:.82rem !important; font-weight:700 !important; }}
-.goal-meta,.goal-category,.goal-card-bottom {{ color:{C['muted']} !important; font-size:.69rem !important; }}
-.history-row {{ padding:.85rem .95rem !important; margin:.4rem 0 !important; }}
-.history-month {{ color:{C['ink']} !important; font-weight:700 !important; font-size:.82rem !important; }}
-.history-numbers {{ color:{C['muted']} !important; font-size:.74rem !important; }}
-
-/* ---------- Buttons ---------- */
-.stButton > button, .stFormSubmitButton > button {{
-  background:{C['ink']} !important; color:#fff !important; border:0 !important;
-  border-radius:9px !important; min-height:2.35rem !important;
-  font-size:.79rem !important; font-weight:700 !important; padding:.4rem .8rem !important;
-  box-shadow:0 2px 7px rgba(24,49,59,.08) !important;
-}}
-.stButton > button:hover, .stFormSubmitButton > button:hover {{
-  background:{C['accent']} !important; color:#fff !important;
-}}
-
-/* ---------- Alerts / messages ---------- */
-div[data-testid="stAlert"] {{ border-radius:10px !important; font-size:.78rem !important; }}
-
-/* ---------- Charts ---------- */
-.score-trend-card {{ padding:.85rem !important; color:{C['ink']} !important; }}
-.score-trend-card .dashboard-kicker {{ color:{C['muted']} !important; }}
-.score-trend-card .score-caption {{ color:{C['muted']} !important; }}
-
-/* ---------- Readability across Streamlit controls ---------- */
-.stMarkdown, .stMarkdown p, .stMarkdown li, .stCaption, [data-testid="stCaptionContainer"] * {{
-  color:{C['ink']} !important;
-  opacity:1 !important;
-  line-height:1.55 !important;
-}}
-.stCaption, [data-testid="stCaptionContainer"] * {{ color:{C['muted']} !important; }}
-div[data-testid="stWidgetLabel"] label,
-div[data-testid="stWidgetLabel"] p,
-div[data-testid="stCheckbox"] label,
-div[data-testid="stRadio"] label,
-div[data-testid="stMultiSelect"] label,
-div[data-testid="stDateInput"] label,
-div[data-testid="stSlider"] label {{
-  color:{C['ink']} !important; opacity:1 !important; font-weight:600 !important;
-}}
-div[data-testid="stSelectbox"] [data-baseweb="select"] span,
-div[data-testid="stMultiSelect"] [data-baseweb="select"] span {{
-  color:{C['ink']} !important; -webkit-text-fill-color:{C['ink']} !important;
-}}
-div[data-testid="stCheckbox"] p, div[data-testid="stRadio"] p {{ color:{C['ink']} !important; opacity:1 !important; }}
-div[data-testid="stExpander"] {{ border-color:{C['line']} !important; }}
-div[data-testid="stExpander"] summary, div[data-testid="stExpander"] summary * {{ color:{C['ink']} !important; }}
-div[data-testid="stDataFrame"] {{ border:1px solid {C['line']} !important; border-radius:10px !important; }}
-
-/* ---------- Streamlit spacing ---------- */
-div[data-testid="stVerticalBlock"] {{ gap:.42rem !important; }}
-div[data-testid="stHorizontalBlock"] {{ gap:.65rem !important; }}
-[data-testid="stElementToolbar"] {{ display:none !important; }}
-
-/* ---------- Auth ---------- */
-.ledger-cover {{
-  background:{C['ink']} !important; border-radius:16px !important;
-  padding:2rem 1.6rem !important; box-shadow:0 12px 32px rgba(24,49,59,.12);
-  margin-bottom:.7rem !important;
-}}
-.ledger-cover .cover-mark {{
-  color:#F5F1E8 !important; font-size:.7rem !important; font-weight:700 !important;
-  letter-spacing:.16em !important; margin-bottom:.55rem !important;
-}}
-.ledger-cover .title {{ font-family:'DM Serif Display',serif !important; font-size:2.1rem !important; color:#FFFDF8 !important; line-height:1.05 !important; }}
-.ledger-cover .rule {{ background:{C['accent']} !important; height:2px !important; width:42px !important; margin:.75rem 0 !important; }}
-.ledger-cover .sub {{ color:rgba(255,253,248,.86) !important; font-size:.82rem !important; line-height:1.4 !important; }}
-
-/* ---------- Login / signup controls ---------- */
-div[data-testid="stRadio"] {{
-  margin:.15rem 0 .75rem !important;
-}}
-div[data-testid="stRadio"] > label {{ display:none !important; }}
-div[data-testid="stRadio"] div[role="radiogroup"] {{
-  gap:.45rem !important; align-items:center !important;
-}}
-div[data-testid="stRadio"] div[role="radiogroup"] label {{
-  color:{C['ink']} !important; background:transparent !important;
-  font-size:.78rem !important; font-weight:600 !important;
-  padding:.35rem .7rem !important; border:1px solid transparent !important;
-  border-radius:999px !important; cursor:pointer !important;
-}}
-div[data-testid="stRadio"] div[role="radiogroup"] label p {{
-  color:{C['ink']} !important; opacity:1 !important; margin:0 !important;
-}}
-div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {{
-  background:{C['accent_soft']} !important; border-color:{C['line']} !important;
-}}
-div[data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) p {{
-  color:{C['ink']} !important; font-weight:700 !important;
-}}
-div[data-testid="stRadio"] div[role="radiogroup"] label > div:first-child {{
-  display:none !important;
-}}
-
-div[data-testid="stTextInput"] label {{
-  color:{C['ink']} !important; opacity:1 !important; font-size:.74rem !important;
-  font-weight:600 !important;
-}}
-div[data-testid="stTextInput"] > div[data-baseweb="input"],
-div[data-testid="stTextInput"] div[data-baseweb="input"] {{
-  background:{C['card']} !important; border:1px solid {C['line']} !important;
-  border-radius:10px !important; box-shadow:none !important;
-}}
-div[data-testid="stTextInput"] > div[data-baseweb="input"]:focus-within,
-div[data-testid="stTextInput"] div[data-baseweb="input"]:focus-within {{
-  border-color:{C['accent']} !important; box-shadow:0 0 0 2px {C['accent_soft']} !important;
-}}
-div[data-testid="stTextInput"] input {{
-  color:{C['ink']} !important;
-  -webkit-text-fill-color:{C['ink']} !important;
-  caret-color:{C['ink']} !important;
-  background:{C['card']} !important;
-  border:0 !important;
-  box-shadow:none !important;
-  opacity:1 !important;
-}}
-
-div[data-testid="stTextInput"] input::placeholder {{
-  color:#AEB8BA !important;
-  -webkit-text-fill-color:#AEB8BA !important;
-  opacity:1 !important;
-}}
-
-div[data-testid="stTextInput"] input:focus {{
-  color:{C['ink']} !important;
-  -webkit-text-fill-color:{C['ink']} !important;
-  caret-color:{C['ink']} !important;
-}}
-div[data-testid="stTextInput"] button {{
-  color:{C['muted']} !important; background:transparent !important; border:0 !important;
-}}
-
-div[data-testid="stTextInput"] div[data-baseweb="input"],
-div[data-testid="stTextInput"] div[data-baseweb="base-input"],
-div[data-testid="stTextInput"] div[data-baseweb="input"] > div,
-div[data-testid="stTextInput"] div[data-baseweb="base-input"] > div {{
-  background-color: #FFFDF8 !important;
-}}
-div[data-testid="stTextInput"] input,
-div[data-testid="stTextInput"] input:focus,
-div[data-testid="stTextInput"] input:-webkit-autofill,
-div[data-testid="stTextInput"] input:-webkit-autofill:hover,
-div[data-testid="stTextInput"] input:-webkit-autofill:focus {{
-  background-color: #FFFDF8 !important;
-  color: #18313B !important;
-  -webkit-text-fill-color: #18313B !important;
-  caret-color: #18313B !important;
-  opacity: 1 !important;
-  box-shadow: 0 0 0 1000px #FFFDF8 inset !important;
-}}
-
-div[data-testid="stTextInput"] div[data-baseweb="input"],
-div[data-testid="stTextInput"] div[data-baseweb="base-input"] {{
-  background:{C['card']} !important;
-}}
-div[data-testid="stTextInput"] input,
-div[data-testid="stTextInput"] input:focus {{
-  background:{C['card']} !important;
-  color:{C['ink']} !important;
-  -webkit-text-fill-color:{C['ink']} !important;
-  caret-color:{C['ink']} !important;
-  opacity:1 !important;
-}}
-
-.block-container {{ max-width:1120px !important; }}
-.ledger-dashboard-score, .ledger-dashboard-empty, .ledger-dashboard-focus,
-.ledger-goal-card, .history-row, .empty-card, .factor-card, .score-trend-card {{
-  box-shadow:0 2px 10px rgba(51,48,68,.035) !important;
-  border-radius:12px !important;
-}}
-.stButton > button {{ transition:background-color .15s ease, border-color .15s ease, color .15s ease; }}
-.stButton > button:focus-visible {{ outline:2px solid {C['accent']} !important; outline-offset:2px !important; }}
-
-@media(max-width:800px) {{
-  .block-container {{ max-width:100% !important; padding:.85rem .8rem 3rem !important; }}
-  .score-layout {{ display:block; }}
-  .score-big {{ font-size:3rem; }}
-}}
-</style>
-"""
 
 st.set_page_config(
     page_title="Wellness Ledger",
     layout="wide",
 )
 
-st.markdown(MODERN_CSS, unsafe_allow_html=True)
-
 APPEARANCE = st.session_state.get("ui_appearance", "Light")
-if APPEARANCE == "Dark":
-    APPEARANCE_CSS = """
-    <style>
-    :root { color-scheme: dark; }
-    .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"],
-    [data-testid="stMainBlockContainer"] { background:#171522 !important; color:#F2EEF9 !important; }
-    .block-container, .stMarkdown, .stMarkdown p, .stMarkdown li,
-    h1,h2,h3,h4,h5,h6,label,legend,[data-testid="stWidgetLabel"] * { color:#F2EEF9 !important; }
-    .ledger-topbar { border-bottom-color:#3B354B !important; }
-    .ledger-topbar .brand,.ledger-section,.page-heading h1,.score-big,
-    .ledger-score-number,.ledger-factor-label,.ledger-factor-value,
-    .dashboard-empty-title { color:#F2EEF9 !important; }
-    .page-heading p,.dashboard-kicker,.score-caption,.ledger-factor-points,
-    .ledger-factor-advice,.stCaption,[data-testid="stCaptionContainer"] * { color:#B8B0C9 !important; }
-    .ledger-dashboard-score,.ledger-dashboard-empty,.ledger-dashboard-focus,
-    .ledger-goal-card,.history-row,.empty-card,.factor-card,.score-trend-card,
-    .ledger-factor-row,.checkin-group-title,div[data-testid="stMetric"] {
-      background:#211E2D !important; border-color:#3B354B !important; box-shadow:none !important;
-    }
-    .ledger-dashboard-focus { background:#302743 !important; border-left-color:#B9A0F0 !important; }
-    .stButton > button { background:#211E2D !important; color:#F2EEF9 !important; border-color:#3B354B !important; }
-    .stButton > button[kind="primary"],.stButton > button[data-testid="baseButton-primary"] {
-      background:#7558B7 !important; color:#FFFFFF !important; border-color:#7558B7 !important;
-    }
-    div[data-testid="stNumberInput"] input,div[data-testid="stTextInput"] input,
-    div[data-testid="stDateInput"] input,div[data-testid="stSelectbox"] div[data-baseweb="select"],
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"],
-    div[data-baseweb="input"],div[data-baseweb="base-input"] {
-      background:#211E2D !important; color:#F2EEF9 !important; -webkit-text-fill-color:#F2EEF9 !important;
-      caret-color:#F2EEF9 !important; border-color:#3B354B !important; box-shadow:none !important;
-    }
-    div[data-testid="stTextInput"] input:-webkit-autofill {
-      -webkit-text-fill-color:#F2EEF9 !important; box-shadow:0 0 0 1000px #211E2D inset !important;
-    }
-    [data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"] {
-      background:#211E2D !important; color:#F2EEF9 !important;
-    }
-    [role="option"] { color:#F2EEF9 !important; }
-    .score-trend-card * { color:#B8B0C9 !important; }
-    .score-trend-card .trend-title { color:#B9A0F0 !important; }
-    .ledger-dashboard-score *, .ledger-dashboard-empty *, .ledger-dashboard-focus *,
-    .ledger-goal-card *, .history-row *, .empty-card *, .factor-card *,
-    .ledger-factor-row *, .ledger-factor-advice *, .checkin-group-title * {
-      color:#EAE5F4 !important; -webkit-text-fill-color:#EAE5F4 !important;
-      opacity:1 !important;
-    }
-    .ledger-dashboard-score .dashboard-kicker,
-    .ledger-dashboard-empty .dashboard-kicker,
-    .ledger-dashboard-focus .dashboard-kicker,
-    .ledger-goal-card .dashboard-kicker,
-    .factor-card .dashboard-kicker,
-    .ledger-factor-points { color:#B8B0C9 !important; -webkit-text-fill-color:#B8B0C9 !important; }
-    .ledger-dashboard-score .score-band,
-    .ledger-dashboard-score .ledger-score-band,
-    .ledger-dashboard-score .score-band * { color:#B9A0F0 !important; -webkit-text-fill-color:#B9A0F0 !important; }
-    .stButton > button[aria-label="☼"], .stButton > button[aria-label="☀"], .stButton > button[aria-label="☾"],
-    button[title*="Switch to"] { min-width:0 !important; width:100% !important;
-      height:2.5rem !important; padding:0 !important; white-space:nowrap !important; border-radius:10px !important;
-      background:#302743 !important; color:#F2EEF9 !important; border:1px solid #514365 !important; }
-    </style>
-    """
-else:
-    APPEARANCE_CSS = """
-    <style>
-    :root { color-scheme: light; }
-    .stApp,[data-testid="stAppViewContainer"],[data-testid="stMain"],
-    [data-testid="stMainBlockContainer"] { background:#FAF8FF !important; color:#333044 !important; }
-    .block-container,.stMarkdown,.stMarkdown p,.stMarkdown li,
-    h1,h2,h3,h4,h5,h6,label,legend,[data-testid="stWidgetLabel"] * { color:#333044 !important; }
-    .ledger-topbar { border-bottom-color:#E4DDF2 !important; }
-    .ledger-topbar .brand,.ledger-section,.page-heading h1,.score-big,
-    .ledger-score-number,.ledger-factor-label,.ledger-factor-value,
-    .dashboard-empty-title { color:#333044 !important; }
-    .page-heading p,.dashboard-kicker,.score-caption,.ledger-factor-points,
-    .ledger-factor-advice,.stCaption,[data-testid="stCaptionContainer"] * { color:#756F86 !important; }
-    .ledger-dashboard-score,.ledger-dashboard-empty,.ledger-dashboard-focus,
-    .ledger-goal-card,.history-row,.empty-card,.factor-card,.score-trend-card,
-    .ledger-factor-row,.checkin-group-title,div[data-testid="stMetric"] {
-      background:#FFFFFF !important; border-color:#E4DDF2 !important; box-shadow:none !important;
-    }
-    .ledger-dashboard-focus { background:#F2ECFF !important; border-left-color:#7558B7 !important; }
-    .stButton > button { background:#FFFFFF !important; color:#333044 !important; border-color:#E4DDF2 !important; }
-    .stButton > button[kind="primary"],.stButton > button[data-testid="baseButton-primary"] {
-      background:#7558B7 !important; color:#FFFFFF !important; border-color:#7558B7 !important;
-    }
-    div[data-testid="stNumberInput"] input,div[data-testid="stTextInput"] input,
-    div[data-testid="stDateInput"] input,div[data-testid="stSelectbox"] div[data-baseweb="select"],
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"],
-    div[data-baseweb="input"],div[data-baseweb="base-input"] {
-      background:#FFFFFF !important; color:#333044 !important; -webkit-text-fill-color:#333044 !important;
-      caret-color:#333044 !important; border-color:#D8CDEB !important; box-shadow:none !important;
-    }
-    div[data-testid="stTextInput"] input:-webkit-autofill {
-      -webkit-text-fill-color:#333044 !important; box-shadow:0 0 0 1000px #FFFFFF inset !important;
-    }
-    [data-baseweb="popover"],[data-baseweb="menu"],[role="listbox"] { background:#FFFFFF !important; color:#333044 !important; }
-    [role="option"] { color:#333044 !important; }
-    .score-trend-card * { color:#756F86 !important; }
-    .score-trend-card .trend-title { color:#7558B7 !important; }
-    .stButton > button[aria-label="☼"], .stButton > button[aria-label="☀"], .stButton > button[aria-label="☾"],
-    button[title*="Switch to"] { min-width:0 !important; width:100% !important;
-      height:2.5rem !important; padding:0 !important; white-space:nowrap !important; border-radius:10px !important;
-      background:#F2ECFF !important; color:#7558B7 !important; border:1px solid #E4DDF2 !important; }
-    </style>
-    """
-st.markdown(APPEARANCE_CSS, unsafe_allow_html=True)
-
-if APPEARANCE == "Dark":
-    COVER_FIX_CSS = """
-    <style>
-    .ledger-cover { background:#211E2D !important; border-color:#3B354B !important; }
-    .ledger-cover .cover-mark,.ledger-cover .title,.ledger-cover .sub {
-        color:#F2EEF9 !important; -webkit-text-fill-color:#F2EEF9 !important; opacity:1 !important;
-    }
-    </style>
-    """
-else:
-    COVER_FIX_CSS = """
-    <style>
-    .ledger-cover { background:#EEE7FA !important; border-color:#E4DDF2 !important; }
-    .ledger-cover .cover-mark,.ledger-cover .title,.ledger-cover .sub {
-        color:#333044 !important; -webkit-text-fill-color:#333044 !important; opacity:1 !important;
-    }
-    </style>
-    """
-st.markdown(COVER_FIX_CSS, unsafe_allow_html=True)
-
-AUTH_CONTRAST_CSS = """
-<style>
-div[data-testid="stTextInput"] [data-baseweb="input"],
-div[data-testid="stTextInput"] [data-baseweb="base-input"],
-div[data-testid="stTextInput"] [data-baseweb="input"] > div,
-div[data-testid="stTextInput"] [data-baseweb="base-input"] > div,
-div[data-testid="stPassword"] [data-baseweb="input"],
-div[data-testid="stPassword"] [data-baseweb="base-input"],
-div[data-testid="stPassword"] [data-baseweb="input"] > div,
-div[data-testid="stPassword"] [data-baseweb="base-input"] > div {
-  background: var(--wl-input-bg) !important;
-}
-div[data-testid="stTextInput"] input,
-div[data-testid="stPassword"] input {
-  background: var(--wl-input-bg) !important;
-  color: var(--wl-input-text) !important;
-  -webkit-text-fill-color: var(--wl-input-text) !important;
-  caret-color: var(--wl-input-text) !important;
-}
-.ledger-cover, .ledger-cover * { color: var(--wl-text) !important; }
-.ledger-cover { background: var(--wl-card) !important; }
-</style>
-"""
-if APPEARANCE == "Dark":
-    AUTH_CONTRAST_CSS = AUTH_CONTRAST_CSS.replace("var(--wl-input-bg)", "#211E2D").replace("var(--wl-input-text)", "#F2EEF9").replace("var(--wl-text)", "#F2EEF9").replace("var(--wl-card)", "#211E2D")
-else:
-    AUTH_CONTRAST_CSS = AUTH_CONTRAST_CSS.replace("var(--wl-input-bg)", "#FFFFFF").replace("var(--wl-input-text)", "#333044").replace("var(--wl-text)", "#333044").replace("var(--wl-card)", "#FFFFFF")
-st.markdown(AUTH_CONTRAST_CSS, unsafe_allow_html=True)
-
-if APPEARANCE == "Dark":
-    st.markdown(
-        """<style>
-        .ledger-cover { background:#211E2D !important; border-color:#3B354B !important; }
-        .ledger-cover .cover-mark,.ledger-cover .title,.ledger-cover .sub {
-            color:#F2EEF9 !important; -webkit-text-fill-color:#F2EEF9 !important; opacity:1 !important;
-        }
-        </style>""",
-        unsafe_allow_html=True,
-    )
-else:
-    st.markdown(
-        """<style>
-        .ledger-cover { background:#EEE7FA !important; border-color:#E4DDF2 !important; }
-        .ledger-cover .cover-mark,.ledger-cover .title,.ledger-cover .sub {
-            color:#333044 !important; -webkit-text-fill-color:#333044 !important; opacity:1 !important;
-        }
-        </style>""",
-        unsafe_allow_html=True,
-    )
-
-st.markdown(
-    """
-    <style>
-    div[data-testid="stSelectbox"]:has(select[aria-label="Appearance"]),
-    div[data-testid="stSelectbox"]:has(input[aria-label="Appearance"]) {
-        max-width: 150px !important;
-    }
-    .ledger-cover {
-        border: 1px solid var(--wl-line, #E4DDF2) !important;
-    }
-    .ledger-cover .cover-mark,
-    .ledger-cover .title,
-    .ledger-cover .sub {
-        color: var(--wl-text, #333044) !important;
-        -webkit-text-fill-color: var(--wl-text, #333044) !important;
-        opacity: 1 !important;
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-if APPEARANCE == "Dark":
-    st.markdown("""<style>
-    .ledger-cover { background:#211E2D !important; border:1px solid #3B354B !important; }
-    .ledger-cover, .ledger-cover * { color:#F2EEF9 !important; -webkit-text-fill-color:#F2EEF9 !important; opacity:1 !important; }
-    .ledger-cover .sub { color:#B8B0C9 !important; -webkit-text-fill-color:#B8B0C9 !important; }
-    </style>""", unsafe_allow_html=True)
-else:
-    st.markdown("""<style>
-    .ledger-cover { background:#EEE7FA !important; border:1px solid #E4DDF2 !important; }
-    .ledger-cover, .ledger-cover * { color:#333044 !important; -webkit-text-fill-color:#333044 !important; opacity:1 !important; }
-    .ledger-cover .sub { color:#756F86 !important; -webkit-text-fill-color:#756F86 !important; }
-    </style>""", unsafe_allow_html=True)
-
-if APPEARANCE == "Dark":
-    MENU_FIX_CSS = """
-    <style>
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {
-        background:#211E2D !important; color:#F2EEF9 !important;
-        border:1px solid #514365 !important;
-    }
-    [role="option"], [role="option"] *, [data-baseweb="menu"] li,
-    [data-baseweb="menu"] li * {
-        background:#211E2D !important; color:#F2EEF9 !important;
-        -webkit-text-fill-color:#F2EEF9 !important; opacity:1 !important;
-    }
-    [role="option"][aria-selected="true"], [role="option"][aria-selected="true"] *,
-    [role="option"]:hover, [role="option"]:hover * {
-        background:#3A2E50 !important; color:#FFFFFF !important;
-        -webkit-text-fill-color:#FFFFFF !important;
-    }
-    .stButton > button[aria-label="☼"], .stButton > button[aria-label="☀"], .stButton > button[aria-label="☾"] {
-        width:2.35rem !important; min-width:2.35rem !important; max-width:2.35rem !important;
-        height:2.35rem !important; padding:0 !important; border-radius:50% !important;
-        font-size:1.35rem !important; line-height:1 !important;
-        background:#302743 !important; color:#E6D9FF !important;
-        border:1px solid #514365 !important; box-shadow:none !important;
-    }
-    </style>
-    """
-else:
-    MENU_FIX_CSS = """
-    <style>
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {
-        background:#FFFFFF !important; color:#333044 !important;
-        border:1px solid #E4DDF2 !important;
-    }
-    [role="option"], [role="option"] *, [data-baseweb="menu"] li,
-    [data-baseweb="menu"] li * {
-        background:#FFFFFF !important; color:#333044 !important;
-        -webkit-text-fill-color:#333044 !important; opacity:1 !important;
-    }
-    [role="option"][aria-selected="true"], [role="option"][aria-selected="true"] *,
-    [role="option"]:hover, [role="option"]:hover * {
-        background:#E9E0FF !important; color:#333044 !important;
-        -webkit-text-fill-color:#333044 !important;
-    }
-    .stButton > button[aria-label="☼"], .stButton > button[aria-label="☀"], .stButton > button[aria-label="☾"] {
-        width:2.35rem !important; min-width:2.35rem !important; max-width:2.35rem !important;
-        height:2.35rem !important; padding:0 !important; border-radius:50% !important;
-        font-size:1.35rem !important; line-height:1 !important;
-        background:#F2ECFF !important; color:#7558B7 !important;
-        border:1px solid #E4DDF2 !important; box-shadow:none !important;
-    }
-    </style>
-    """
-st.markdown(MENU_FIX_CSS, unsafe_allow_html=True)
-
-THEME_TOGGLE_FIX_CSS = """
-<style>
-div.st-key-toggle_appearance_icon button {
-    box-sizing: border-box !important;
-    width: 4rem !important;
-    min-width: 4rem !important;
-    max-width: 4rem !important;
-    height: 2.35rem !important;
-    min-height: 2.35rem !important;
-    max-height: 2.35rem !important;
-    padding: 0 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    border-radius: 10px !important;
-    font-size: 1.25rem !important;
-    font-weight: 700 !important;
-    line-height: 1 !important;
-    opacity: 1 !important;
-}
-div.st-key-toggle_appearance_icon button p {
-    margin: 0 !important;
-    padding: 0 !important;
-    line-height: 1 !important;
-    font-size: 1.25rem !important;
-    opacity: 1 !important;
-}
-div.st-key-toggle_appearance_icon button span {
-    opacity: 1 !important;
-}
-div[data-testid="stHorizontalBlock"]:has(div.st-key-toggle_appearance_icon) > div:nth-child(3) button {
-    white-space: nowrap !important;
-    min-width: 4.5rem !important;
-    width: 100% !important;
-    height: 2.35rem !important;
-    min-height: 2.35rem !important;
-    padding: 0 .5rem !important;
-}
-</style>
-"""
-if APPEARANCE == "Dark":
-    THEME_TOGGLE_FIX_CSS = THEME_TOGGLE_FIX_CSS.replace(
-        "border-radius: 10px !important;",
-        "border-radius: 10px !important; background: #302743 !important; border: 1px solid #514365 !important; color: #F2EEF9 !important; -webkit-text-fill-color: #F2EEF9 !important;"
-    )
-else:
-    THEME_TOGGLE_FIX_CSS = THEME_TOGGLE_FIX_CSS.replace(
-        "border-radius: 10px !important;",
-        "border-radius: 10px !important; background: #F2ECFF !important; border: 1px solid #E4DDF2 !important; color: #7558B7 !important; -webkit-text-fill-color: #7558B7 !important;"
-    )
-st.markdown(THEME_TOGGLE_FIX_CSS, unsafe_allow_html=True)
+C = inject_styles(APPEARANCE)
+GOOD = C["good"]
+BRASS = C["accent"]
+RISK = C["risk"]
 
 
 @st.cache_resource
 def initialize_database():
     user_data.init_db()
     return True
+
 
 initialize_database()
 
@@ -800,22 +57,18 @@ def load_model():
 
 try:
     model, feature_columns, explainer = load_model()
-except Exception as exc:  # missing or outdated model files
+except Exception as exc:
     st.error(f"The scoring model is not ready: {exc}")
     st.info("Open a terminal in the project folder and run:  `python train_model.py`")
     st.stop()
 
-# Newer train_model.py versions call the savings feature "savings_cushion";
-# older ones call it "savings_rate". Support both so the app never breaks.
 SAVINGS_KEY = "savings_cushion" if "savings_cushion" in feature_columns else "savings_rate"
-
-# Spending above income can never be called "Moderate": the score is capped.
 DEFICIT_SCORE_CAP = 49.0
 
 
 BENCHMARKS = {
     "savings_rate": {
-        "ideal": 0.5,
+        "ideal": 0.30,
         "label": "Savings cushion (vs annual income)",
         "fmt": "x",
         "good_direction": "high",
@@ -855,8 +108,8 @@ BENCHMARKS = {
 
 FEATURE_ADVICE = {
     "savings_rate": {
-        "low": "Your savings balance is below the app's illustrative half-year-income cushion benchmark. Build a reserve gradually.",
-        "high": "Your savings balance meets the app's illustrative half-year-income cushion benchmark.",
+        "low": "Your savings balance is below the app's illustrative cushion benchmark. Build a reserve gradually.",
+        "high": "Your savings balance meets the app's illustrative cushion benchmark.",
     },
     "debt_to_income": {
         "low": "Your total debt is more than {ideal:.1f}x your annual income. Pay down the highest-interest debt first before taking on more.",
@@ -885,9 +138,6 @@ FEATURE_ADVICE = {
 }
 
 
-# -----------------------------------------------------------------
-# Recommendation layer
-# -----------------------------------------------------------------
 RECOMMENDATION_RULES = {
     "savings_rate": (
         "Build a savings cushion gradually. Start with an amount you can sustain consistently, "
@@ -930,7 +180,6 @@ RECOMMENDATION_RULES = _rename_savings_key(RECOMMENDATION_RULES)
 
 
 def generate_recommendations(feat, top_factors, max_items=3):
-    """Turn important negative SHAP contributors into practical guidance."""
     recommendations = []
 
     for key, shap_value in top_factors:
@@ -993,7 +242,6 @@ def format_value(key, value):
 
 
 def meets_benchmark(key, value):
-    """True if the number is on the healthy side of its target."""
     if key == "income_stability":
         return value >= 1
     bench = BENCHMARKS[key]
@@ -1007,7 +255,6 @@ def factor_label(key):
 
 
 def inr(value):
-    """Indian digit grouping: 1234567 -> ₹12,34,567."""
     n = int(round(float(value)))
     sign = "-" if n < 0 else ""
     digits = str(abs(n))
@@ -1024,7 +271,6 @@ def inr(value):
 
 
 def flash(message, kind="success"):
-    """Show a message after the next rerun (st.success followed by st.rerun vanishes)."""
     st.session_state["_flash"] = (kind, message)
 
 
@@ -1035,7 +281,6 @@ def show_flash():
 
 
 def chart_colors():
-    """Chart text/grid colours that stay readable in both Light and Dark mode."""
     if APPEARANCE == "Dark":
         return {"text": "#F2EEF9", "muted": "#B9B2CC", "grid": "#3B354B"}
     return {"text": C["ink"], "muted": C["muted"], "grid": C["line"]}
@@ -1057,7 +302,6 @@ def style_fig(fig, height=260):
 
 
 def focus_label(feat, top_factors):
-    """The main thing to work on: the first top factor that misses its target."""
     for key, _ in top_factors:
         if not meets_benchmark(key, float(feat.iloc[0][key])):
             return factor_label(key)
@@ -1065,10 +309,6 @@ def focus_label(feat, top_factors):
 
 
 def refresh_scores(rows):
-    """
-    Keep saved scores in step with the loaded model (for example after
-    retraining). Updates the rows and the database when they differ.
-    """
     for row in rows:
         feat, score, top = calculate_assessment(row)
         focus = focus_label(feat, top)
@@ -1079,7 +319,6 @@ def refresh_scores(rows):
 
 
 def checkin_problems(data):
-    """(errors, warnings) for a check-in. Errors block saving."""
     errors, warnings = [], []
     income = float(data["income"])
     repay = float(data["monthly_debt_repayment"])
@@ -1094,10 +333,12 @@ def checkin_problems(data):
         warnings.append("You entered loan repayments but no remaining debt. Check the debt amount.")
     if debt > 0 and repay > debt:
         warnings.append("Your monthly repayment is bigger than your total debt. Check both numbers.")
+    if float(data["emergency_fund"]) > float(data["savings_balance"]):
+        warnings.append("Emergency fund is higher than total savings and investments. Usually your emergency fund is part of your total savings.")
     return errors, warnings
 
 
-# ---- Login protection (works with the existing auth.py) -------------
+# ---- Login protection ---------------------------------------------
 MAX_LOGIN_FAILURES = 5
 LOCKOUT_SECONDS = 300
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,30}$")
@@ -1105,12 +346,10 @@ USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,30}$")
 
 @st.cache_resource
 def _login_failures():
-    """identifier -> {"count": int, "until": datetime or None}. Shared by all sessions."""
     return {}
 
 
 def login_blocked(identifier):
-    """Returns minutes left if this identifier is locked, else 0."""
     rec = _login_failures().get(identifier.strip().lower())
     if rec and rec.get("until") and datetime.now() < rec["until"]:
         return max(1, int((rec["until"] - datetime.now()).total_seconds() // 60) + 1)
@@ -1130,15 +369,12 @@ def login_succeeded(identifier):
     _login_failures().pop(identifier.strip().lower(), None)
 
 
-def delete_account(username):
-    """Remove the login, all check-ins and all goals for this user."""
+def delete_account(username, password):
+    ok, msg = auth.delete_user(username, password)
+    if not ok:
+        return False, msg
     user_data.delete_user_data(username)
-    if hasattr(auth, "delete_user"):
-        auth.delete_user(username)
-    else:  # older auth.py
-        users = auth._load()
-        users.pop(username.strip().lower(), None)
-        auth._save(users)
+    return True, "Your account and data were deleted."
 
 
 def topbar():
@@ -1152,7 +388,7 @@ def topbar():
         unsafe_allow_html=True,
     )
 
-    spacer_col, appearance_col, logout_col = st.columns([8, 1, 1.25], gap="small")
+    spacer_col, appearance_col, logout_col = st.columns([8.4, 0.6, 1.0], gap="small")
     with appearance_col:
         current_appearance = st.session_state.get("ui_appearance", "Light")
         theme_label = "☾" if current_appearance == "Light" else "☀"
@@ -1341,8 +577,12 @@ def checkin_form(existing=None, target_month=None):
         unsafe_allow_html=True,
     )
 
-    st.markdown('<div class="checkin-group-title"><span>Money in</span><small>Income and incoming cash</small></div>', unsafe_allow_html=True)
-    income_col, essential_col = st.columns(2)
+    st.markdown(
+        '<div class="checkin-group-title"><span>Money in &amp; savings</span>'
+        '<small>Monthly income and total accumulated savings</small></div>',
+        unsafe_allow_html=True,
+    )
+    income_col, savings_col = st.columns(2)
 
     with income_col:
         income = st.number_input(
@@ -1352,29 +592,6 @@ def checkin_form(existing=None, target_month=None):
             step=1000,
             key=f"checkin_income_{target_month}",
             help="Enter the money you usually receive in one month after deductions. Include salary and other regular income.",
-        )
-
-    with essential_col:
-        essential_expenses = st.number_input(
-            "Essential monthly expenses (₹)",
-            min_value=0,
-            value=int(existing.get("essential_expenses", 18000)),
-            step=500,
-            key=f"checkin_essential_{target_month}",
-            help="Costs you need to pay, such as rent, groceries, electricity, travel to work or college, and medicines.",
-        )
-
-    st.markdown('<div class="checkin-group-title"><span>Money out</span><small>What you spend each month</small></div>', unsafe_allow_html=True)
-    discretionary_col, savings_col = st.columns(2)
-
-    with discretionary_col:
-        discretionary_expenses = st.number_input(
-            "Non-essential monthly spending (₹)",
-            min_value=0,
-            value=int(existing.get("discretionary_expenses", 6000)),
-            step=500,
-            key=f"checkin_discretionary_{target_month}",
-            help="Money spent on things you could reduce if needed, such as eating out, entertainment, shopping or subscriptions.",
         )
 
     with savings_col:
@@ -1387,7 +604,38 @@ def checkin_form(existing=None, target_month=None):
             help="Enter the total amount you have already saved or invested. This is your current balance, not how much you save each month.",
         )
 
-    st.markdown('<div class="checkin-group-title"><span>Financial safety</span><small>Savings, debt and your emergency cushion</small></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="checkin-group-title"><span>Money out</span>'
+        '<small>What you spend each month</small></div>',
+        unsafe_allow_html=True,
+    )
+    essential_col, discretionary_col = st.columns(2)
+
+    with essential_col:
+        essential_expenses = st.number_input(
+            "Essential monthly expenses (₹)",
+            min_value=0,
+            value=int(existing.get("essential_expenses", 18000)),
+            step=500,
+            key=f"checkin_essential_{target_month}",
+            help="Costs you need to pay, such as rent, groceries, electricity, travel to work or college, and medicines.",
+        )
+
+    with discretionary_col:
+        discretionary_expenses = st.number_input(
+            "Non-essential monthly spending (₹)",
+            min_value=0,
+            value=int(existing.get("discretionary_expenses", 6000)),
+            step=500,
+            key=f"checkin_discretionary_{target_month}",
+            help="Money spent on things you could reduce if needed, such as eating out, entertainment, shopping or subscriptions.",
+        )
+
+    st.markdown(
+        '<div class="checkin-group-title"><span>Financial safety</span>'
+        '<small>Debt and your emergency cushion</small></div>',
+        unsafe_allow_html=True,
+    )
     debt_col, repayment_col, emergency_col = st.columns(3)
 
     with debt_col:
@@ -1420,7 +668,11 @@ def checkin_form(existing=None, target_month=None):
             help="Money kept available for unexpected costs or loss of income. Do not count money you cannot access quickly.",
         )
 
-    st.markdown('<div class="checkin-group-title"><span>Profile</span><small>Optional details saved with your check-in; not used to calculate the score</small></div>', unsafe_allow_html=True)
+    st.markdown(
+        '<div class="checkin-group-title"><span>Profile</span>'
+        '<small>Optional details saved with your check-in; not used to calculate the score</small></div>',
+        unsafe_allow_html=True,
+    )
     age_col, sources_col, dependents_col = st.columns(3)
 
     with age_col:
@@ -1511,7 +763,7 @@ def checkin_form(existing=None, target_month=None):
             st.stop()
 
         feat, score, top_factors = calculate_assessment(data)
-        rule_score = float(compute_wellness_score(feat, add_noise=False)[0])
+        rule_score = float(compute_wellness_score(feat)[0])
         total_spend = essential_expenses + discretionary_expenses
         notes = []
         if total_spend > income:
@@ -1555,7 +807,6 @@ def checkin_form(existing=None, target_month=None):
 
 
 def render_longitudinal_shap(history):
-    """Compare SHAP contributions recalculated from saved monthly check-ins."""
     if len(history) < 2:
         return
 
@@ -1704,7 +955,6 @@ def render_dashboard():
     refresh_scores([checkin])
     score = checkin["score"]
     band, _ = score_band(score)
-    expense_share = ((checkin["essential_expenses"] + checkin["discretionary_expenses"]) / checkin["income"] * 100) if checkin["income"] else 0
 
     explanation_data = {
         "income": checkin["income"],
@@ -1723,12 +973,12 @@ def render_dashboard():
     left, right = st.columns([1.12, .88])
     with left:
         st.markdown(
-            f"""<div class=\"ledger-dashboard-score\">
-                <div class=\"dashboard-kicker\">{user_data.current_month_label()} check-in</div>
-                <div class=\"score-layout\">
-                  <div><span class=\"score-big\">{score:.0f}</span><span class=\"score-band\"> / 100 · {band}</span>
-                  <div class=\"score-caption\">Your current financial wellness score</div></div>
-                  <div style=\"text-align:right;color:{GOOD};font-size:.78rem;font-weight:600;\">{html.escape(str(checkin.get('top_factor') or 'Financial snapshot'))}</div>
+            f"""<div class="ledger-dashboard-score">
+                <div class="dashboard-kicker">{user_data.current_month_label()} check-in</div>
+                <div class="score-layout">
+                  <div><span class="score-big">{score:.0f}</span><span class="score-band"> / 100 · {band}</span>
+                  <div class="score-caption">Your current financial wellness score</div></div>
+                  <div style="text-align:right;color:{GOOD};font-size:.78rem;font-weight:600;">{html.escape(str(checkin.get('top_factor') or 'Financial snapshot'))}</div>
                 </div>
             </div>""", unsafe_allow_html=True)
     with right:
@@ -1742,7 +992,7 @@ def render_dashboard():
             fig.update_xaxes(showgrid=False)
             fig.update_yaxes(range=[0, 100], showgrid=True)
             st.markdown('<div class="score-trend-card"><div class="dashboard-kicker">Score trend</div>', unsafe_allow_html=True)
-            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar":False})
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
             st.markdown('</div>', unsafe_allow_html=True)
         else:
             st.markdown('<div class="score-trend-card"><div class="dashboard-kicker">Score trend</div><div style="font-family:DM Serif Display,serif;font-size:1.05rem;margin-top:.4rem;">Your next check-in will start the trend.</div><div class="score-caption">Keep checking in monthly to see the direction.</div></div>', unsafe_allow_html=True)
@@ -1753,10 +1003,13 @@ def render_dashboard():
             "(\"At risk\"). Bringing spending below income is the first priority."
         )
 
-    m1,m2,m3 = st.columns(3)
-    with m1: st.metric("Monthly income", f"{inr(checkin['income'])}")
-    with m2: st.metric("Monthly spending", f"{inr(checkin['essential_expenses'] + checkin['discretionary_expenses'])}")
-    with m3: st.metric("Savings / investments", f"{inr(checkin['savings_balance'])}")
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        st.metric("Monthly income", f"{inr(checkin['income'])}")
+    with m2:
+        st.metric("Monthly spending", f"{inr(checkin['essential_expenses'] + checkin['discretionary_expenses'])}")
+    with m3:
+        st.metric("Savings / investments", f"{inr(checkin['savings_balance'])}")
 
     st.markdown('<div class="ledger-section">What’s affecting your score?</div>', unsafe_allow_html=True)
     factors = []
@@ -1786,7 +1039,7 @@ def render_dashboard():
             )
         factors.append((label, status, copy))
     cols = st.columns(3)
-    for col,(title,status,copy) in zip(cols,factors[:3]):
+    for col, (title, status, copy) in zip(cols, factors[:3]):
         with col:
             st.markdown(f'<div class="factor-card"><div class="factor-title">{title}</div><div class="factor-status">{status}</div><div class="factor-copy">{copy}</div></div>', unsafe_allow_html=True)
 
@@ -1828,7 +1081,7 @@ def render_dashboard():
         for col, goal in zip(cols, active_goals[:3]):
             pct = min(100, (goal["current_amount"] / goal["target_amount"]) * 100)
             with col:
-                st.markdown(f"""<div class=\"ledger-goal-card\"><div class=\"goal-name\">{html.escape(str(goal['name']))}</div><div class=\"goal-meta\">{inr(goal['current_amount'])} / {inr(goal['target_amount'])} · {pct:.0f}%</div><div class=\"ledger-progress-track\"><div class=\"ledger-progress-fill\" style=\"width:{pct:.1f}%;\"></div></div><div class=\"goal-card-bottom\">Target: {goal.get('target_date') or '—'}</div></div>""", unsafe_allow_html=True)
+                st.markdown(f"""<div class="ledger-goal-card"><div class="goal-name">{html.escape(str(goal['name']))}</div><div class="goal-meta">{inr(goal['current_amount'])} / {inr(goal['target_amount'])} · {pct:.0f}%</div><div class="ledger-progress-track"><div class="ledger-progress-fill" style="width:{pct:.1f}%;"></div></div><div class="goal-card-bottom">Target: {goal.get('target_date') or '—'}</div></div>""", unsafe_allow_html=True)
 
     if st.button("Update this month’s check-in →", use_container_width=True, key="dashboard_update_checkin"):
         st.session_state.view = "checkin"
@@ -1836,7 +1089,6 @@ def render_dashboard():
 
 
 def render_financial_twin(checkin, current_feat, current_factors, current_score):
-    """Run a temporary what-if simulation without changing the saved check-in."""
     st.markdown('<div class="ledger-section">Try a what-if change</div>', unsafe_allow_html=True)
 
     scenario_options = {
@@ -1877,12 +1129,8 @@ def render_financial_twin(checkin, current_feat, current_factors, current_score)
         )
         simulated_value = max(0.0, current_value - amount)
 
-    if field == "income":
-        current_label = f"{inr(current_value)}"
-        simulated_label = f"{inr(simulated_value)}"
-    else:
-        current_label = f"{inr(current_value)}"
-        simulated_label = f"{inr(simulated_value)}"
+    current_label = f"{inr(current_value)}"
+    simulated_label = f"{inr(simulated_value)}"
 
     c1, c2 = st.columns(2)
     with c1:
@@ -1903,6 +1151,9 @@ def render_financial_twin(checkin, current_feat, current_factors, current_score)
         "dependents": checkin["dependents"],
     }
     simulated_data[field] = simulated_value
+    if field == "total_debt" and current_value > 0:
+        ratio = simulated_value / current_value
+        simulated_data["monthly_debt_repayment"] = round(float(checkin["monthly_debt_repayment"]) * ratio, 2)
 
     if st.button("Run simulation →", use_container_width=True, key="run_financial_twin", type="primary"):
         sim_feat, sim_score, sim_factors = calculate_assessment(simulated_data)
@@ -2193,9 +1444,8 @@ def render_history():
 
 
 def render_data_controls():
-    """Download or delete your own data."""
     rows = user_data.get_checkins(st.session_state.username, limit=120)
-    with st.expander("Your data"):
+    with st.expander("Your data & account"):
         if rows:
             export = pd.DataFrame(rows).drop(columns=["id", "username"], errors="ignore")
             st.download_button(
@@ -2205,15 +1455,28 @@ def render_data_controls():
                 mime="text/csv",
             )
         st.markdown("**Delete my account**")
-        st.caption("Removes your login, all check-ins and all goals. This cannot be undone.")
+        st.caption("Permanently removes your login, all check-ins, and all goals. This cannot be undone.")
+        del_password = st.text_input(
+            "Confirm your password to delete account",
+            type="password",
+            key="delete_account_password",
+        )
         sure = st.checkbox("I understand this cannot be undone", key="delete_sure")
-        if st.button("Delete my account and data", key="delete_account", disabled=not sure, use_container_width=True):
-            delete_account(st.session_state.username)
-            st.session_state.username = None
-            st.session_state.view = "dashboard"
-            st.session_state.result = None
-            flash("Your account and data were deleted.")
-            st.rerun()
+        if st.button(
+            "Delete my account and data",
+            key="delete_account",
+            disabled=not (sure and del_password),
+            use_container_width=True,
+        ):
+            ok, msg = delete_account(st.session_state.username, del_password)
+            if ok:
+                st.session_state.username = None
+                st.session_state.view = "dashboard"
+                st.session_state.result = None
+                flash(msg)
+                st.rerun()
+            else:
+                st.error(msg)
 
 
 def render_guide():
@@ -2314,6 +1577,7 @@ if st.session_state.username is None:
             type="primary" if st.session_state.auth_choice == "Log in" else "secondary",
         ):
             st.session_state.auth_choice = "Log in"
+            st.session_state.recovery_step = None
             st.rerun()
 
     with auth_signup_col:
@@ -2324,6 +1588,7 @@ if st.session_state.username is None:
             type="primary" if st.session_state.auth_choice == "Create account" else "secondary",
         ):
             st.session_state.auth_choice = "Create account"
+            st.session_state.recovery_step = None
             st.rerun()
 
     auth_choice = st.session_state.auth_choice
@@ -2412,14 +1677,15 @@ if st.session_state.username is None:
         )
 
         if st.button("Send OTP", use_container_width=True, key="send_recovery_otp"):
-            if not auth.is_valid_gmail(email):
-                st.error("Please enter a valid Gmail address.")
+            cleaned_email = (email or "").strip()
+            if not auth.is_valid_gmail(cleaned_email):
+                st.error("Please enter a valid Gmail address (e.g. you@gmail.com).")
             else:
-                ok, message = auth.request_recovery_otp(email)
+                ok, message = auth.request_recovery_otp(cleaned_email)
                 if ok:
-                    st.session_state.recovery_email = email.strip().lower()
+                    st.session_state.recovery_email = auth.normalize_gmail(cleaned_email)
                     st.session_state.recovery_step = "otp"
-                    flash("If that Gmail is registered, an OTP has been sent.", "info")
+                    flash(message, "info")
                     st.rerun()
                 else:
                     st.error(message)
@@ -2551,7 +1817,6 @@ if st.session_state.view == "dashboard":
     render_dashboard()
 
 elif st.session_state.view == "checkin":
-    saved_checkins = user_data.get_checkins(st.session_state.username, limit=120)
     selected_date = st.date_input(
         "Choose a date in the month you want to enter or update",
         value=pd.to_datetime(user_data.current_month() + "-01").date(),
@@ -2592,218 +1857,6 @@ elif st.session_state.view == "guide":
 else:
     st.session_state.view = "dashboard"
     st.rerun()
-
-
-if APPEARANCE == "Dark":
-    st.markdown("""
-    <style>
-    div[data-testid="stSelectbox"] div[data-baseweb="select"],
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"],
-    div[data-testid="stDateInput"] input,
-    div[data-testid="stNumberInput"] input,
-    div[data-testid="stTextInput"] input {
-      background:#211E2D !important;
-      color:#F2EEF9 !important;
-      -webkit-text-fill-color:#F2EEF9 !important;
-      border-color:#514365 !important;
-      caret-color:#F2EEF9 !important;
-      opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"] div[data-baseweb="select"] *,
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"] * {
-      color:#F2EEF9 !important;
-      -webkit-text-fill-color:#F2EEF9 !important;
-      opacity:1 !important;
-    }
-    .ledger-dashboard-score *, .ledger-dashboard-empty *, .ledger-dashboard-focus *,
-    .ledger-goal-card *, .history-row *, .empty-card *, .factor-card *,
-    .score-trend-card *, .ledger-factor-row *, .ledger-factor-advice *,
-    .ledger-factor-points, .goal-meta, .goal-category, .goal-card-bottom,
-    .history-numbers, .stCaption,
-    [data-testid="stCaptionContainer"] * {
-      opacity:1 !important;
-    }
-    .ledger-dashboard-score .score-big, .ledger-dashboard-score .score-number,
-    .ledger-dashboard-score .ledger-score-number, .ledger-dashboard-score .score-value,
-    .ledger-dashboard-empty .score-big, .ledger-dashboard-focus strong,
-    .ledger-dashboard-score strong, .ledger-dashboard-score b,
-    div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-      color:#F2EEF9 !important;
-      -webkit-text-fill-color:#F2EEF9 !important;
-    }
-    .ledger-dashboard-score .dashboard-kicker, .ledger-dashboard-empty .dashboard-kicker,
-    .ledger-dashboard-focus .dashboard-kicker, .factor-card .factor-copy,
-    .factor-card .factor-title, .factor-card .factor-status,
-    .score-trend-card .score-caption,
-    .goal-meta, .goal-category, .goal-card-bottom, .history-numbers,
-    [data-testid="stCaptionContainer"] * {
-      color:#C7BEDA !important;
-      -webkit-text-fill-color:#C7BEDA !important;
-    }
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {
-      background:#211E2D !important; color:#F2EEF9 !important;
-    }
-    [role="option"], [role="option"] * {
-      background:#211E2D !important; color:#F2EEF9 !important;
-      -webkit-text-fill-color:#F2EEF9 !important; opacity:1 !important;
-    }
-    [role="option"][aria-selected="true"], [role="option"]:hover,
-    [role="option"][aria-selected="true"] *, [role="option"]:hover * {
-      background:#3A2E50 !important; color:#FFFFFF !important;
-      -webkit-text-fill-color:#FFFFFF !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-else:
-    st.markdown("""
-    <style>
-    div[data-testid="stSelectbox"] div[data-baseweb="select"],
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"],
-    div[data-testid="stDateInput"] input,
-    div[data-testid="stNumberInput"] input,
-    div[data-testid="stTextInput"] input {
-      background:#FFFFFF !important;
-      color:#333044 !important;
-      -webkit-text-fill-color:#333044 !important;
-      border-color:#D8CDEB !important;
-      caret-color:#333044 !important;
-      opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"] div[data-baseweb="select"] *,
-    div[data-testid="stMultiSelect"] div[data-baseweb="select"] * {
-      color:#333044 !important;
-      -webkit-text-fill-color:#333044 !important;
-      opacity:1 !important;
-    }
-    .ledger-dashboard-score *, .ledger-dashboard-empty *, .ledger-dashboard-focus *,
-    .ledger-goal-card *, .history-row *, .empty-card *, .factor-card *,
-    .score-trend-card *, .ledger-factor-row *, .ledger-factor-advice *,
-    .ledger-factor-points, .goal-meta, .goal-category, .goal-card-bottom,
-    .history-numbers, .stCaption,
-    [data-testid="stCaptionContainer"] * {
-      opacity:1 !important;
-    }
-    .ledger-dashboard-score .score-big, .ledger-dashboard-score .score-number,
-    .ledger-dashboard-score .ledger-score-number, .ledger-dashboard-score .score-value,
-    .ledger-dashboard-empty .score-big, .ledger-dashboard-focus strong,
-    .ledger-dashboard-score strong, .ledger-dashboard-score b,
-    div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-      color:#333044 !important;
-      -webkit-text-fill-color:#333044 !important;
-    }
-    .ledger-dashboard-score .dashboard-kicker, .ledger-dashboard-empty .dashboard-kicker,
-    .ledger-dashboard-focus .dashboard-kicker, .factor-card .factor-copy,
-    .factor-card .factor-title, .factor-card .factor-status,
-    .score-trend-card .score-caption,
-    .goal-meta, .goal-category, .goal-card-bottom, .history-numbers,
-    [data-testid="stCaptionContainer"] * {
-      color:#625A72 !important;
-      -webkit-text-fill-color:#625A72 !important;
-    }
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {
-      background:#FFFFFF !important; color:#333044 !important;
-    }
-    [role="option"], [role="option"] * {
-      background:#FFFFFF !important; color:#333044 !important;
-      -webkit-text-fill-color:#333044 !important; opacity:1 !important;
-    }
-    [role="option"][aria-selected="true"], [role="option"]:hover,
-    [role="option"][aria-selected="true"] *, [role="option"]:hover * {
-      background:#E9E0FF !important; color:#333044 !important;
-      -webkit-text-fill-color:#333044 !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
-
-if APPEARANCE == "Dark":
-    WHAT_IF_CONTROL_CSS = """
-    <style>
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"],
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"] > div {
-        background-color:#211E2D !important; border:1px solid #6A587F !important;
-        border-radius:10px !important; color:#F7F2FF !important;
-        -webkit-text-fill-color:#F7F2FF !important; box-shadow:none !important;
-    }
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"] *,
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) input {
-        color:#F7F2FF !important; -webkit-text-fill-color:#F7F2FF !important;
-        caret-color:#F7F2FF !important; opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) svg { fill:#D8C5FF !important; color:#D8C5FF !important; }
-    div[data-testid="stNumberInput"]:has(input[aria-label="Change amount (₹)"]) input,
-    div[data-testid="stNumberInput"]:has(input[aria-label="How much would you reduce it by? (₹)"]) input {
-        background:#211E2D !important; color:#F7F2FF !important; -webkit-text-fill-color:#F7F2FF !important;
-        border:1px solid #6A587F !important; border-radius:10px !important; caret-color:#F7F2FF !important; opacity:1 !important;
-    }
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] { background:#211E2D !important; border:1px solid #6A587F !important; }
-    [role="option"], [role="option"] * { background:#211E2D !important; color:#F7F2FF !important; -webkit-text-fill-color:#F7F2FF !important; opacity:1 !important; }
-    [role="option"][aria-selected="true"], [role="option"]:hover,
-    [role="option"][aria-selected="true"] *, [role="option"]:hover * { background:#493660 !important; color:#FFFFFF !important; -webkit-text-fill-color:#FFFFFF !important; }
-    </style>
-    """
-else:
-    WHAT_IF_CONTROL_CSS = """
-    <style>
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"],
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"] > div {
-        background-color:#FFFFFF !important; border:1px solid #BBA9DD !important;
-        border-radius:10px !important; color:#333044 !important;
-        -webkit-text-fill-color:#333044 !important; box-shadow:none !important;
-    }
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) [data-baseweb="select"] *,
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) input {
-        color:#333044 !important; -webkit-text-fill-color:#333044 !important;
-        caret-color:#333044 !important; opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"]:has(input[aria-label="Choose a scenario"]) svg { fill:#7558B7 !important; color:#7558B7 !important; }
-    div[data-testid="stNumberInput"]:has(input[aria-label="Change amount (₹)"]) input,
-    div[data-testid="stNumberInput"]:has(input[aria-label="How much would you reduce it by? (₹)"]) input {
-        background:#FFFFFF !important; color:#333044 !important; -webkit-text-fill-color:#333044 !important;
-        border:1px solid #BBA9DD !important; border-radius:10px !important; caret-color:#333044 !important; opacity:1 !important;
-    }
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] { background:#FFFFFF !important; border:1px solid #E4DDF2 !important; }
-    [role="option"], [role="option"] * { background:#FFFFFF !important; color:#333044 !important; -webkit-text-fill-color:#333044 !important; opacity:1 !important; }
-    [role="option"][aria-selected="true"], [role="option"]:hover,
-    [role="option"][aria-selected="true"] *, [role="option"]:hover * { background:#E9E0FF !important; color:#333044 !important; -webkit-text-fill-color:#333044 !important; }
-    </style>
-    """
-st.markdown(WHAT_IF_CONTROL_CSS, unsafe_allow_html=True)
-
-if APPEARANCE == "Dark":
-    st.markdown("""
-    <style>
-    div[data-testid="stSelectbox"] [data-baseweb="select"],
-    div[data-testid="stSelectbox"] [data-baseweb="select"] > div,
-    div[data-testid="stSelectbox"] [data-baseweb="select"] > div > div {
-        background-color:#211E2D !important;
-        color:#F7F2FF !important;
-        -webkit-text-fill-color:#F7F2FF !important;
-        border-color:#6A587F !important;
-        opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"] [data-baseweb="select"] *,
-    div[data-testid="stSelectbox"] [data-baseweb="select"] input {
-        color:#F7F2FF !important;
-        -webkit-text-fill-color:#F7F2FF !important;
-        opacity:1 !important;
-    }
-    div[data-testid="stSelectbox"] [data-baseweb="select"] svg {
-        fill:#D8C5FF !important; color:#D8C5FF !important;
-    }
-    [data-baseweb="popover"], [data-baseweb="menu"], [role="listbox"] {
-        background-color:#211E2D !important; color:#F7F2FF !important;
-    }
-    [role="option"], [role="option"] * {
-        background-color:#211E2D !important; color:#F7F2FF !important;
-        -webkit-text-fill-color:#F7F2FF !important; opacity:1 !important;
-    }
-    [role="option"][aria-selected="true"], [role="option"]:hover,
-    [role="option"][aria-selected="true"] *, [role="option"]:hover * {
-        background-color:#493660 !important; color:#FFFFFF !important;
-        -webkit-text-fill-color:#FFFFFF !important;
-    }
-    </style>
-    """, unsafe_allow_html=True)
 
 st.markdown(
     f'<div style="color:{C["muted"]};font-size:.72rem;text-align:center;margin-top:2rem;'
